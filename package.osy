@@ -1,0 +1,24 @@
+// Osysharp.FortySixElks — SMS through 46elks, written in Osy#.
+//
+// ⚠ THE PACKAGE IS `Elks`, NOT `46elks`, because an identifier cannot begin with a digit. The provider's name is
+//   46elks and the summary says so; renaming the concept would have been worse than losing the number.
+//
+// It needs nothing privileged: a Basic credential, a `FormBody` and `Http.Post`. Roughly eighty lines do the whole
+// job, which is the point — a Swedish app that must send an OTP or a booking reminder should not be choosing between
+// a 40-dependency SDK and hand-rolled percent-encoding.
+//
+// ⭐ WHY 46elks AND NOT TWILIO. Nordic senders, Swedish alphanumeric sender IDs that actually deliver, EU-only data
+//    handling, and per-message pricing a small app can read. Twilio is the same shape of kit and would be ~80 lines
+//    too; this one is the local answer, and `Osysharp.Resend` made the same call about mail.
+package Osysharp.FortySixElks {
+  version "0.1.1";
+  minPlatform "0.9.0";
+  summary     "SMS through 46elks — one message or a fan-out, with delivery reports and a dry run.";
+
+  model "model/*.osy";
+  use Osysharp.Http;
+
+  egress "api.46elks.com";
+
+  tests "tests";
+}

@@ -1,0 +1,29 @@
+// The 46elks API as it comes BACK. Requests are form-encoded (`FormBody`); responses are JSON.
+namespace Osysharp.FortySixElks;
+
+/// One sent message, as 46elks answers it.
+///
+/// ⚠ `id` IS `[ExternalName("id")]` ON A MEMBER CALLED SOMETHING ELSE — a materialized class gets an implicit `Id`,
+///   so a member literally named `Id` collides with it.
+public class ElksSmsResult {
+  /// The provider's id for this message — `s` followed by a hash. ⭐ STORE IT beside whatever the message was about:
+  /// it is the key a delivery report arrives under, and the only handle that ties a support question to a send.
+  [ExternalName("id")] public string? SmsId;
+  /// `created` on a fresh send. A delivery report later carries `delivered` or `failed`.
+  [ExternalName("status")] public string? Status;
+  /// `outgoing` for anything this kit sends.
+  [ExternalName("direction")] public string? Direction;
+  [ExternalName("from")] public string? From;
+  [ExternalName("to")] public string? To;
+  [ExternalName("message")] public string? Message;
+  /// When 46elks accepted it, in their own timestamp format.
+  [ExternalName("created")] public string? Created;
+  /// ⚑ HOW MANY SMS THIS ACTUALLY COST. A message over 160 GSM-7 characters is split, and one non-GSM character
+  /// (an emoji, a curly quote pasted from a document) switches the whole message to UCS-2 and drops the limit to 70.
+  /// So `parts` is the field that explains a bill nobody expected, and it is worth logging.
+  [ExternalName("parts")] public int Parts;
+  /// The provider's own cost unit for this message — read their price list and dashboard for what it denominates.
+  /// Deliberately NOT described here as öre or cents: this kit has not verified which, and a wrong unit in a doc
+  /// comment is worse than no unit at all.
+  [ExternalName("cost")] public long Cost;
+}

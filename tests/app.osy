@@ -1,0 +1,16 @@
+// The producer's test project for Osysharp.FortySixElks — an ordinary app that depends on the kit by name.
+//
+// ⭐ IT READS THE WORKING TREE, not the last release: the repository's `osy.workspace` lists `kits/*`, so `use
+//    Osysharp.FortySixElks` resolves from the directory beside this one.
+//
+// ⛔ THIS PROJECT IS NOT PART OF THE PACKAGE — `tests` is a SETTING, so the archive never contains it, and
+//    `osy publish` runs it and refuses a version that fails.
+app ElksKitTests {
+  model "model/**/*.osy";
+  tests "**/*.test.osy";
+
+  use Osysharp.FortySixElks@0 { egress "api.46elks.com"; }
+  // The tests STUB `Http.Post`, so this app names the capability it stubs. A dependency is not inherited from a
+  // package: the kit's own `use Osysharp.Http;` puts `Http.*` in the KIT's scope, not its consumer's.
+  use Osysharp.Http;
+}

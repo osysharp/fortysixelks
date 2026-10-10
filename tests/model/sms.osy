@@ -1,0 +1,37 @@
+namespace ElksKitTests;
+
+using Osysharp.FortySixElks;
+
+// The app under test is deliberately thin: the KIT is what is being tested, so these functions exist only to give the
+// tests something to call that a real app would also have written.
+
+/// The client an app holds. In a real app these are `Secret.*`; here they are literals, because no send ever leaves
+/// the process — every test stubs `Http.Post`.
+ElksClient Sms() {
+  return new ElksClient { Username = "u_test", Password = "p_test", From = "Acme" };
+}
+
+ElksSmsResult SendReminder(string to, string text) {
+  return Sms().Send(new SmsMessage { To = to, Message = text });
+}
+
+ElksSmsResult SendFromOwnNumber(string to) {
+  return Sms().Send(new SmsMessage { From = "+46700000000", To = to, Message = "Your code is 123456." });
+}
+
+ElksSmsResult SendWithCallback(string to, string callback) {
+  return Sms().Send(new SmsMessage { To = to, Message = "Dispatched.", WhenDelivered = callback });
+}
+
+ElksSmsResult SendDryFlash(string to) {
+  return Sms().Send(new SmsMessage { To = to, Message = "Code 4242", DryRun = true, FlashSms = true });
+}
+
+ElksSmsResult SendWithoutSender(string to) {
+  return new ElksClient { Username = "u", Password = "p" }.Send(new SmsMessage { To = to, Message = "Hi" });
+}
+
+ElksSmsResult SendEmpty(string to) { return Sms().Send(new SmsMessage { To = to, Message = "" }); }
+ElksSmsResult SendNowhere() { return Sms().Send(new SmsMessage { Message = "Hi" }); }
+
+List<ElksSmsResult> FanOut(List<string> recipients, string text) { return Sms().SendToMany(recipients, text); }

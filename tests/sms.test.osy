@@ -1,0 +1,182 @@
+namespace ElksKitTests;
+
+using Osysharp.Http;
+using Osysharp.FortySixElks;
+
+// The kit's own tests. `osy publish` runs them and refuses to publish a version that fails.
+//
+// ⭐ EVERY ONE ASSERTS WHAT WENT ON THE WIRE, not that a call returned. An SMS kit's whole job is one form body and
+//    one Basic header; a test that only checked for an id would pass against a message sent to nobody.
+//
+// ⚠ THE BODY IS PERCENT-ENCODED — `+46701234567` travels as `%2B46701234567`, because `+` in a form body means SPACE
+//   and a recipient whose `+` was not escaped is a recipient the provider cannot parse. That escaping is the single
+//   most valuable thing `FormBody` does here, and the assertion below is what holds it.
+
+[Test]
+void a_send_posts_a_form_body_and_a_basic_credential() {
+  var posted = new List<string>();
+  var urls = new List<string>();
+  var auth = new List<string>();
+  Http.Post.Stub((url, body, headers) => {
+    urls.Add(url);
+    posted.Add(body);
+    auth.Add(headers["Authorization"]);
+    return new HttpResponse { StatusCode = 200, Body = "{\"id\":\"sABC123\",\"status\":\"created\",\"direction\":\"outgoing\",\"from\":\"Acme\",\"to\":\"+46701234567\",\"parts\":1,\"cost\":3500}" };
+  });
+
+  var sent = SendReminder("+46701234567", "Your table is booked for 19:00.");
+
+  Assert.Equal("https://api.46elks.com/a1/SMS", urls[0]);
+  Assert.Contains("from=Acme", posted[0]);
+  Assert.Contains("message=Your%20table%20is%20booked%20for%2019%3A00.", posted[0]);
+  Assert.Equal("sABC123", sent.SmsId);
+  Assert.Equal("created", sent.Status);
+  // "u_test:p_test" base64 — computed here rather than pasted, so the assertion says what it means.
+  Assert.Equal("Basic " + Convert.ToBase64String(Text.ToBytes("u_test:p_test")), auth[0]);
+}
+
+[Test]
+void the_recipients_PLUS_is_escaped_because_a_bare_plus_means_SPACE() {
+  // ⛔ THE BUG THIS PREVENTS. `to=+46701234567` in a form body is read as `to= 46701234567` — a leading space and no
+  //    country code. Hand-rolled form building gets this wrong constantly, and the provider's refusal names a
+  //    parameter rather than the encoding.
+  var posted = new List<string>();
+  Http.Post.Stub((url, body) => { posted.Add(body); return new HttpResponse { StatusCode = 200, Body = "{\"id\":\"s1\"}" }; });
+
+  SendReminder("+46701234567", "Hi");
+
+  Assert.Contains("to=%2B46701234567", posted[0]);
+  Assert.DoesNotContain("to=+46", posted[0]);
+}
+
+[Test]
+void the_clients_own_sender_fills_in_and_a_message_may_override_it() {
+  var posted = new List<string>();
+  Http.Post.Stub((url, body) => { posted.Add(body); return new HttpResponse { StatusCode = 200, Body = "{\"id\":\"s2\"}" }; });
+
+  SendReminder("+46701234567", "one");
+  SendFromOwnNumber("+46701234567");
+
+  Assert.Contains("from=Acme", posted[0]);
+  Assert.Contains("from=%2B46700000000", posted[1]);
+}
+
+[Test]
+void a_LOCAL_number_is_refused_before_the_call_and_names_the_country_code() {
+  // ⚑ THE COMMONEST MISTAKE IN A NORDIC APP, because your own database column very likely holds `070…`. 46elks
+  //   refuses it too, with a message about a form field; this one names the fix.
+  var urls = new List<string>();
+  Http.Post.Stub((url, body) => { urls.Add(url); return new HttpResponse { StatusCode = 200, Body = "{}" }; });
+
+  var refusal = Assert.Throws<ExternalServiceException>(() => SendReminder("0701234567", "Hi"));
+
+  Assert.Equal(0, urls.Count);
+  Assert.Contains("E.164", refusal.Message);
+  Assert.Contains("+46701234567", refusal.Message);
+}
+
+[Test]
+void an_empty_message_and_a_missing_recipient_are_both_refused_before_the_call() {
+  var urls = new List<string>();
+  Http.Post.Stub((url, body) => { urls.Add(url); return new HttpResponse { StatusCode = 200, Body = "{}" }; });
+
+  var empty = Assert.Throws<ExternalServiceException>(() => SendEmpty("+46701234567"));
+  var nowhere = Assert.Throws<ExternalServiceException>(() => SendNowhere());
+
+  Assert.Equal(0, urls.Count);
+  Assert.Contains("Message", empty.Message);
+  Assert.Contains("To", nowhere.Message);
+}
+
+[Test]
+void a_missing_sender_says_where_to_set_one() {
+  var urls = new List<string>();
+  Http.Post.Stub((url, body) => { urls.Add(url); return new HttpResponse { StatusCode = 200, Body = "{}" }; });
+
+  var refusal = Assert.Throws<ExternalServiceException>(() => SendWithoutSender("+46701234567"));
+
+  Assert.Equal(0, urls.Count);
+  Assert.Contains("alphanumeric sender", refusal.Message);
+}
+
+[Test]
+void dryrun_and_flashsms_travel_as_the_providers_own_yes_not_as_true() {
+  // ⚠ `dryrun=true` is not what 46elks reads. This is why `FormBody.AddBool` is deliberately NOT used for these two.
+  var posted = new List<string>();
+  Http.Post.Stub((url, body) => { posted.Add(body); return new HttpResponse { StatusCode = 200, Body = "{\"id\":\"s3\"}" }; });
+
+  SendDryFlash("+46701234567");
+
+  Assert.Contains("dryrun=yes", posted[0]);
+  Assert.Contains("flashsms=yes", posted[0]);
+  Assert.DoesNotContain("true", posted[0]);
+}
+
+[Test]
+void an_unset_delivery_callback_is_ABSENT_and_a_set_one_travels_escaped() {
+  var posted = new List<string>();
+  Http.Post.Stub((url, body) => { posted.Add(body); return new HttpResponse { StatusCode = 200, Body = "{\"id\":\"s4\"}" }; });
+
+  SendReminder("+46701234567", "no callback");
+  SendWithCallback("+46701234567", "https://acme.test/sms/dlr");
+
+  Assert.DoesNotContain("whendelivered", posted[0]);
+  Assert.Contains("whendelivered=https%3A%2F%2Facme.test%2Fsms%2Fdlr", posted[1]);
+}
+
+[Test]
+void parts_is_carried_BECAUSE_IT_EXPLAINS_THE_BILL() {
+  // ⚑ One emoji switches a message to UCS-2 and drops the per-part limit from 160 to 70, so a message that looks
+  //   like one SMS is three. That is a real invoice surprise, and `parts` is the only field that explains it.
+  Http.Post.Stub((url, body) => new HttpResponse {
+    StatusCode = 200,
+    Body = "{\"id\":\"s5\",\"status\":\"created\",\"parts\":3,\"cost\":10500}",
+  });
+
+  var sent = SendReminder("+46701234567", "a long message with an emoji");
+
+  Assert.Equal(3, sent.Parts);
+  Assert.Equal(10500, sent.Cost);
+}
+
+[Test]
+void a_fan_out_is_N_REQUESTS_and_answers_one_result_per_recipient() {
+  // ⛔ NOT A BATCH, and the kit does not pretend otherwise: 46elks takes ONE recipient per call. Asserting the call
+  //    COUNT is what stops a future "optimisation" quietly sending a comma-joined `to` the provider will not read.
+  var urls = new List<string>();
+  Http.Post.Stub((url, body) => { urls.Add(url); return new HttpResponse { StatusCode = 200, Body = "{\"id\":\"s6\"}" }; });
+
+  var sent = FanOut(["+46700000001", "+46700000002", "+46700000003"], "Maintenance at 02:00.");
+
+  Assert.Equal(3, urls.Count);
+  Assert.Equal(3, sent.Count);
+}
+
+[Test]
+void a_fan_out_with_ONE_bad_number_still_sends_the_others_and_names_who_failed() {
+  // ⭐ THE DESIGN DECISION THIS FILE EXISTS TO HOLD. Stopping at the first failure leaves you unable to say who was
+  //    reached, which is the worst possible state for a notification run. So every recipient is attempted and the
+  //    refusal at the end names the ones that did not go.
+  var urls = new List<string>();
+  Http.Post.Stub((url, body) => { urls.Add(url); return new HttpResponse { StatusCode = 200, Body = "{\"id\":\"s7\"}" }; });
+
+  var refusal = Assert.Throws<ExternalServiceException>(
+    () => FanOut(["+46700000001", "0700000002", "+46700000003"], "Maintenance at 02:00."));
+
+  // The two good numbers were still sent — that is the point.
+  Assert.Equal(2, urls.Count);
+  Assert.Contains("2 of 3", refusal.Message);
+  Assert.Contains("0700000002", refusal.Message);
+}
+
+[Test]
+void a_401_says_it_is_the_API_credentials_and_NOT_the_dashboard_login() {
+  // ⚠ 46elks issues API credentials that are not your dashboard password, and a 401 is almost always that confusion.
+  //   Their body is plain text, not JSON, which is why there is no envelope class for it.
+  Http.Post.Stub((url, body) => new HttpResponse { StatusCode = 401, Body = "Unauthorized" });
+
+  var refusal = Assert.Throws<ExternalServiceException>(() => SendReminder("+46701234567", "Hi"));
+
+  Assert.Contains("401", refusal.Message);
+  Assert.Contains("NOT your dashboard login", refusal.Message);
+}

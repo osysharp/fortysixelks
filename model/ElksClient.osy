@@ -1,0 +1,138 @@
+namespace Osysharp.FortySixElks;
+
+using Osysharp.Http;
+
+/// One SMS, as an app writes it.
+public class SmsMessage {
+  /// Who it comes from: an E.164 number you own, or an alphanumeric sender ID (`"Acme"`).
+  ///
+  /// ⚠ AN ALPHANUMERIC SENDER CANNOT BE REPLIED TO, and that surprises people after the message has gone out. Use a
+  ///   number you own for anything conversational; a name is right for one-way notices.
+  public string From = "";
+  /// The recipient in E.164 — `+46701234567`. ⛔ NOT a local format: `0701234567` is refused, and the refusal is
+  /// about a parameter rather than about the missing country code.
+  public string To = "";
+  public string Message = "";
+  /// A URL 46elks POSTs to when the delivery status changes. See `Osysharp.FortySixElks`'s README: the report is
+  /// form-encoded and carries the message `id`, a `status` of `delivered` or `failed`, and — only when delivered —
+  /// a `delivered` timestamp. Reading it is your endpoint's job, not this kit's.
+  public string? WhenDelivered;
+  /// Validate and price the message WITHOUT sending it. The answer has the same shape and costs nothing, which makes
+  /// it the right thing to wire into a staging environment rather than a fake provider of your own.
+  public bool DryRun = false;
+  /// A flash SMS appears on the screen and is not stored in the handset. For one-time codes in some markets; a
+  /// surprise everywhere else.
+  public bool FlashSms = false;
+}
+
+/// SMS through 46elks. One factory in the app, then send through it:
+///
+///   ElksClient Sms() { return new ElksClient { Username = Secret.ElksUsername, Password = Secret.ElksPassword, From = "Acme" }; }
+///
+///   void SendBookingReminder(Booking booking) {
+///     Sms().Send(new SmsMessage {
+///       To = booking.Customer.Mobile,
+///       Message = $"Reminder: {booking.Service} at {booking.StartsAt:HH:mm} on {booking.StartsAt:d MMMM}.",
+///     });
+///   }
+///
+/// ⭐ ONE FACTORY. The compiler notes that the credential field was assigned a
+/// secret, so the object may be returned and passed between your functions while the FIELD cannot be read back out —
+/// returned, logged, stored, copied or sent to a page. A component holding the client is refused (an object reaches the
+/// browser with its fields), and so is invoking the factory from a request.
+///
+/// ⛔ IT RUNS SERVER-SIDE BY CONSTRUCTION, like every outbound call: the server holds the credential and the browser
+///    must not.
+///
+/// ⚠ A SEND THAT FAILS THROWS, and that is the right default for a message somebody is waiting for. A one-time code
+///   that silently did not go out is the worst of the three outcomes (sent / visibly failed / silently dropped), and
+///   a caller that genuinely wants to continue anyway can catch `ExternalServiceException` and say so.
+public class ElksClient {
+  /// The API username from your 46elks dashboard (`u…`). Declared where the client is built, so the app names its
+  /// own secrets and this package never learns which.
+  public string Username = "";
+  public string Password = "";
+  /// The default sender, used for any message that does not set its own.
+  public string From = "";
+  /// The API root. 46elks' own unless you are pointed at a mock.
+  public string BaseUrl = "https://api.46elks.com";
+
+  /// Send one SMS. Answers what 46elks recorded, including the id a delivery report will arrive under.
+  public ElksSmsResult Send(SmsMessage message) {
+    var sender = message.From != "" ? message.From : From;
+    if (sender == "") {
+      throw new ExternalServiceException("This SMS has no sender: set `From` on the message, or on the client it is sent through. It must be an E.164 number you own or an alphanumeric sender ID.");
+    }
+    if (message.To == "") {
+      throw new ExternalServiceException("This SMS has no recipient: set `To` to an E.164 number such as \"+46701234567\".");
+    }
+    if (!message.To.StartsWith("+")) {
+      // ⚑ CAUGHT HERE BECAUSE THE PROVIDER'S REFUSAL DOES NOT SAY THIS. A local number is the commonest mistake in
+      //   a Nordic app — the column in your own database very likely holds `070…` — and "+46" is the whole fix.
+      throw new ExternalServiceException($"'{message.To}' is not an E.164 number, so 46elks will refuse it: a recipient must start with `+` and its country code (`+46701234567`, not `0701234567`).");
+    }
+    if (message.Message == "") {
+      throw new ExternalServiceException("This SMS has no text: set `Message`. 46elks refuses an empty body, and its own message names a form field rather than the property you wrote.");
+    }
+
+    var form = new FormBody();
+    form.Add("from", sender);
+    form.Add("to", message.To);
+    form.Add("message", message.Message);
+    form.AddOptional("whendelivered", message.WhenDelivered);
+    // ⚠ THESE TWO ARE `"yes"`, NOT `true` — 46elks' own spelling, which is why `AddBool` is deliberately not used
+    //   here. If the provider ever changes it, it is these two lines.
+    if (message.DryRun) { form.Add("dryrun", "yes"); }
+    if (message.FlashSms) { form.Add("flashsms", "yes"); }
+
+    var r = Http.Post(BaseUrl + "/a1/SMS", form.Encode(), "application/x-www-form-urlencoded", Headers());
+    if (!r.IsSuccess) { throw new ExternalServiceException(Failure("send", r)); }
+    return JsonSerializer.Deserialize<ElksSmsResult>(r.Body);
+  }
+
+  /// Send the same text to several recipients, answering one result per recipient in the order given.
+  ///
+  /// ⛔ IT IS N REQUESTS, AND IT SAYS SO RATHER THAN PRETENDING OTHERWISE. 46elks takes ONE recipient per call, so
+  ///    unlike `Osysharp.Resend`'s batch there is no single-round-trip form to reach for. That matters for failure:
+  ///    a fan-out that dies half way has already sent some of the messages. This method therefore sends every one it
+  ///    can and raises at the END, naming which recipients failed — because the alternative, stopping at the first
+  ///    failure, leaves you unable to say who was reached.
+  public List<ElksSmsResult> SendToMany(List<string> recipients, string text) {
+    List<ElksSmsResult> sent = [];
+    List<string> failed = [];
+    foreach (var to in recipients) {
+      // A per-recipient failure is COLLECTED, not thrown: see above. One bad number in a list of two hundred must not
+      // decide whether the other 199 hear from you.
+      try {
+        sent.Add(Send(new SmsMessage { To = to, Message = text }));
+      } catch (ExternalServiceException e) {
+        failed.Add(to + " (" + e.Message + ")");
+      }
+    }
+    if (failed.Count > 0) {
+      throw new ExternalServiceException($"{sent.Count} of {recipients.Count} messages were sent; these were not: {string.Join("; ", failed)}");
+    }
+    return sent;
+  }
+
+  // ── the wire ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+  Dictionary<string, string> Headers() {
+    var headers = new Dictionary<string, string>();
+    // HTTP Basic: the username and password joined by a colon, base64 of the UTF-8 bytes. No library needed, and
+    // writing it out is clearer than a helper nobody can see the contents of.
+    headers.Add("Authorization", "Basic " + Convert.ToBase64String(Text.ToBytes(Username + ":" + Password)));
+    return headers;
+  }
+
+  /// What went wrong, in 46elks' own words where it gave any. Their errors are plain text rather than JSON, so the
+  /// body IS the message — which is why there is no envelope class for it.
+  string Failure(string what, HttpResponse r) {
+    var detail = r.Body != "" ? r.Body : "(no body)";
+    if (r.StatusCode == 401) {
+      detail = detail + " — a 401 here is the API username and password, not the sender: check them against your "
+             + "46elks dashboard, and note that they are NOT your dashboard login.";
+    }
+    return "46elks " + what + " answered " + Convert.ToString(r.StatusCode) + ": " + detail;
+  }
+}
