@@ -11,8 +11,8 @@
 //    handling, and per-message pricing a small app can read. Twilio is the same shape of kit and would be ~80 lines
 //    too; this one is the local answer, and `Osysharp.Resend` made the same call about mail.
 package Osysharp.FortySixElks {
-  version "0.1.1";
-  minPlatform "0.9.0";
+  version "0.2.0";
+  minPlatform "0.14.0";
   summary     "SMS through 46elks — one message or a fan-out, with delivery reports and a dry run.";
 
   model "model/*.osy";
