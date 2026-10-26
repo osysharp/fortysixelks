@@ -102,3 +102,86 @@ Everything is in `model/` — two files, no C# anywhere. `tests/` is the produce
 what went on the wire rather than that a call returned. It does not ship, and `osy publish` runs it and refuses a
 version that fails.
 
+## Examples
+
+Taken from this package's own tests, which compile and run on every release.
+
+```osy
+using Osysharp.Http;
+using Osysharp.FortySixElks;
+
+[Test]
+void a_send_posts_a_form_body_and_a_basic_credential() {
+  var posted = new List<string>();
+  var urls = new List<string>();
+  var auth = new List<string>();
+  Http.Post.Stub((url, body, headers) => {
+    urls.Add(url);
+    posted.Add(body);
+    auth.Add(headers["Authorization"]);
+    return new HttpResponse { StatusCode = 200, Body = "{\"id\":\"sABC123\",\"status\":\"created\",\"direction\":\"outgoing\",\"from\":\"Acme\",\"to\":\"+46701234567\",\"parts\":1,\"cost\":3500}" };
+  });
+
+  var sent = SendReminder("+46701234567", "Your table is booked for 19:00.");
+
+  Assert.Equal("https://api.46elks.com/a1/SMS", urls[0]);
+  Assert.Contains("from=Acme", posted[0]);
+  Assert.Contains("message=Your%20table%20is%20booked%20for%2019%3A00.", posted[0]);
+  Assert.Equal("sABC123", sent.SmsId);
+  Assert.Equal("created", sent.Status);
+  // "u_test:p_test" base64 — computed here rather than pasted, so the assertion says what it means.
+  Assert.Equal("Basic " + Convert.ToBase64String(Text.ToBytes("u_test:p_test")), auth[0]);
+}
+```
+
+From [`tests/sms.test.osy`](tests/sms.test.osy).
+
+```osy
+using Osysharp.Http;
+using Osysharp.FortySixElks;
+
+[Test]
+void the_recipients_PLUS_is_escaped_because_a_bare_plus_means_SPACE() {
+  // ⛔ THE BUG THIS PREVENTS. `to=+46701234567` in a form body is read as `to= 46701234567` — a leading space and no
+  //    country code. Hand-rolled form building gets this wrong constantly, and the provider's refusal names a
+  //    parameter rather than the encoding.
+  var posted = new List<string>();
+  Http.Post.Stub((url, body) => { posted.Add(body); return new HttpResponse { StatusCode = 200, Body = "{\"id\":\"s1\"}" }; });
+
+  SendReminder("+46701234567", "Hi");
+
+  Assert.Contains("to=%2B46701234567", posted[0]);
+  Assert.DoesNotContain("to=+46", posted[0]);
+}
+```
+
+From [`tests/sms.test.osy`](tests/sms.test.osy).
+
+```osy
+using Osysharp.Http;
+using Osysharp.FortySixElks;
+
+[Test]
+void the_clients_own_sender_fills_in_and_a_message_may_override_it() {
+  var posted = new List<string>();
+  Http.Post.Stub((url, body) => { posted.Add(body); return new HttpResponse { StatusCode = 200, Body = "{\"id\":\"s2\"}" }; });
+
+  SendReminder("+46701234567", "one");
+  SendFromOwnNumber("+46701234567");
+
+  Assert.Contains("from=Acme", posted[0]);
+  Assert.Contains("from=%2B46700000000", posted[1]);
+}
+```
+
+From [`tests/sms.test.osy`](tests/sms.test.osy).
+
+## Learn more
+
+- [Osysharp.FortySixElks in the package catalogue](https://osysharp.com/packages/#osysharp-fortysixelks)
+- [The Osy# reference](https://osysharp.com/reference/) — the language, the runtime and every kit
+- [`llms-full.txt`](https://osysharp.com/llms-full.txt) — the whole reference and specification as one Markdown file, for a coding agent
+
+## Licence
+
+MIT — see [`LICENSE`](LICENSE).
