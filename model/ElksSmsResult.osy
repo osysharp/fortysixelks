@@ -1,5 +1,6 @@
-// The 46elks API as it comes BACK. Requests are form-encoded (`FormBody`); responses are JSON.
 namespace Osysharp.FortySixElks;
+
+// The 46elks API as it comes BACK. Requests are form-encoded (`FormBody`); responses are JSON.
 
 /// One sent message, as 46elks answers it.
 ///

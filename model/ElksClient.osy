@@ -2,29 +2,6 @@ namespace Osysharp.FortySixElks;
 
 using Osysharp.Http;
 
-/// One SMS, as an app writes it.
-public class SmsMessage {
-  /// Who it comes from: an E.164 number you own, or an alphanumeric sender ID (`"Acme"`).
-  ///
-  /// ⚠ AN ALPHANUMERIC SENDER CANNOT BE REPLIED TO, and that surprises people after the message has gone out. Use a
-  ///   number you own for anything conversational; a name is right for one-way notices.
-  public string From = "";
-  /// The recipient in E.164 — `+46701234567`. ⛔ NOT a local format: `0701234567` is refused, and the refusal is
-  /// about a parameter rather than about the missing country code.
-  public string To = "";
-  public string Message = "";
-  /// A URL 46elks POSTs to when the delivery status changes. See `Osysharp.FortySixElks`'s README: the report is
-  /// form-encoded and carries the message `id`, a `status` of `delivered` or `failed`, and — only when delivered —
-  /// a `delivered` timestamp. Reading it is your endpoint's job, not this kit's.
-  public string? WhenDelivered;
-  /// Validate and price the message WITHOUT sending it. The answer has the same shape and costs nothing, which makes
-  /// it the right thing to wire into a staging environment rather than a fake provider of your own.
-  public bool DryRun = false;
-  /// A flash SMS appears on the screen and is not stored in the handset. For one-time codes in some markets; a
-  /// surprise everywhere else.
-  public bool FlashSms = false;
-}
-
 /// SMS through 46elks. One factory in the app, then send through it:
 ///
 ///   ElksClient Sms() { return new ElksClient { Username = Secret.ElksUsername, Password = Secret.ElksPassword, From = "Acme" }; }
